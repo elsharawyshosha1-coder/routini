@@ -109,17 +109,31 @@ async function initializeStorage() {
     if (process.env.NODE_ENV === "production") throw new Error("DATABASE_URL مطلوب في بيئة الإنتاج لحفظ بيانات المستخدمين.");
     return;
   }
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS routine_app_state (
-      id SMALLINT PRIMARY KEY CHECK (id = 1),
-      payload JSONB NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
-  await pool.query(
-    "INSERT INTO routine_app_state (id, payload) VALUES (1, $1::jsonb) ON CONFLICT (id) DO NOTHING",
-    [JSON.stringify(normalizeData({}))]
-  );
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('routine_app_state'))");
+    const exists = await client.query("SELECT to_regclass('public.routine_app_state') AS name");
+    if (!exists.rows[0]?.name) {
+      await client.query(`
+        CREATE TABLE routine_app_state (
+          id SMALLINT PRIMARY KEY CHECK (id = 1),
+          payload JSONB NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await client.query(
+        "INSERT INTO routine_app_state (id, payload) VALUES (1, $1::jsonb)",
+        [JSON.stringify(normalizeData({}))]
+      );
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 function hashSessionToken(token) {
