@@ -1,4 +1,4 @@
-const CACHE_NAME = "routine-shell-v12";
+const CACHE_NAME = "routine-shell-v13";
 const APP_SHELL = ["./", "./styles.css", "./app.js", "./manifest.json", "./app-icon.png"];
 
 self.addEventListener("install", event => {
