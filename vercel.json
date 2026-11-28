@@ -1,25 +1,6 @@
 {
   "rewrites": [
-    {
-      "source": "/api/:path*",
-      "destination": "/api/index"
-    },
-    {
-      "source": "/healthz",
-      "destination": "/api/index"
-    },
-    {
-      "source": "/(.*)",
-      "destination": {
-        "type": "service",
-        "service": "routine-app"
-      }
-    }
-  ],
-  "services": {
-    "routine-app": {
-      "root": ".",
-      "buildCommand": "npm ci"
-    }
-  }
+    { "source": "/api/:path*", "destination": "/api/index" },
+    { "source": "/healthz", "destination": "/api/index" }
+  ]
 }
