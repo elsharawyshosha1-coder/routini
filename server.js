@@ -488,8 +488,12 @@ async function startServer() {
   server.listen(port, host, () => console.log(`روتيني يعمل على http://localhost:${port}`));
 }
 
-startServer().catch(error => {
-  console.error("تعذر تهيئة التخزين أو تشغيل الخادم", error);
-  void pool?.end();
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  startServer().catch(error => {
+    console.error("تعذر تهيئة التخزين أو تشغيل الخادم", error);
+    void pool?.end();
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { handleApi, initializeStorage, loadSessions, serveStatic };
