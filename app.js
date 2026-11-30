@@ -76,14 +76,16 @@ const state={
   challenges:[],prayerTimes:null,prayerChecks:load("prayerChecks",{}),
   taskXpClaims:load("taskXpClaims",{}),prayerXpClaims:load("prayerXpClaims",{}),
   notificationEnabled:load("notificationsEnabled",false),currentUser:null,guestMode:false,
+  serverReady:false,offlineMode:false,
   sessionCount:load("sessionCount",5),workMinutes:load("workMinutes",50),breakMinutes:load("breakMinutes",10),
   timerSeconds:50*60,timerRunning:false,isBreak:false,currentSession:1,timerEndAt:null,
   soundEnabled:load("soundEnabled",true),libraryCategory:"study",audioElement:null,audioContext:null,
   library:{study:[],exercise:[],work:[],free:[]},activeSound:null,playing:false,
   shuffle:load("playerShuffle",false),repeat:load("playerRepeat",true),
   adhanEnabled:load("adhanEnabled",false),adhanVolume:load("adhanVolume",70),
-  adhanFileId:"settings-adhan",adhanAudio:null,
+  adhanFileId:"settings-adhan",adhanAudio:null,adhanObjectUrl:null,
   focusFullscreen:load("focusFullscreen",true),
+  timeFormat:load("timeFormat","24"),
   lastActiveIndex:0
 };
 window.__routineState=state;
@@ -92,10 +94,29 @@ let prayerReminderInterval;
 let prayerDateInterval;
 let prayerRequestId=0;
 let resetEmail="";
+let challengeScoreSyncInFlight=false;
 
 function showToast(message){
   const el=document.getElementById("toast");el.textContent=message;el.classList.add("show");
   clearTimeout(showToast.timeout);showToast.timeout=setTimeout(()=>el.classList.remove("show"),2200);
+}
+function setConnectionStatus(){
+  const badge=document.getElementById("connectionStatus");
+  if(!badge)return;
+  const online=navigator.onLine;
+  badge.classList.toggle("online",online&&state.serverReady);
+  badge.classList.toggle("offline",!online);
+  badge.classList.toggle("pending",online&&!state.serverReady);
+  badge.textContent=!online?"دون اتصال":state.serverReady?"متصل ومزامن":"المزامنة متوقفة";
+}
+function cacheUserProfile(user){
+  localStorage.setItem("routine:lastUser",JSON.stringify({name:user.name,email:user.email}));
+}
+function loadCachedUser(){
+  try{
+    const user=JSON.parse(localStorage.getItem("routine:lastUser")||"null");
+    return user&&typeof user.email==="string"&&typeof user.name==="string"?user:null;
+  }catch{return null}
 }
 function escapeHtml(value){const el=document.createElement("span");el.textContent=value;return el.innerHTML}
 function openAudioDatabase(){
@@ -172,17 +193,34 @@ function playChime(){
   }catch(error){console.warn("تعذر تشغيل تنبيه صوتي",error)}
 }
 
+function stopAdhanAudio(){
+  if(state.adhanAudio){
+    state.adhanAudio.pause();
+    state.adhanAudio.removeAttribute("src");
+    state.adhanAudio=null;
+  }
+  if(state.adhanObjectUrl){
+    URL.revokeObjectURL(state.adhanObjectUrl);
+    state.adhanObjectUrl=null;
+  }
+}
+
 async function playAdhan(prayerName){
   if(!state.adhanEnabled)return;
-  const record=await getAdhanFile().catch(()=>null);
+  const record=await getAdhanFile().catch(error=>{
+    console.warn("تعذر قراءة ملف الأذان المحفوظ",error);
+    return null;
+  });
   if(record?.blob){
-    if(state.adhanAudio){
-      state.adhanAudio.pause();
-      state.adhanAudio.removeAttribute("src");
-    }
-    state.adhanAudio=new Audio(URL.createObjectURL(record.blob));
+    stopAdhanAudio();
+    state.adhanObjectUrl=URL.createObjectURL(record.blob);
+    const objectUrl=state.adhanObjectUrl;
+    state.adhanAudio=new Audio(objectUrl);
     state.adhanAudio.volume=Math.max(0,Math.min(1,state.adhanVolume/100));
-    try{await state.adhanAudio.play();return}catch(error){console.warn("تعذر تشغيل ملف الأذان",error)}
+    state.adhanAudio.addEventListener("ended",()=>{
+      if(state.adhanObjectUrl===objectUrl)stopAdhanAudio();
+    },{once:true});
+    try{await state.adhanAudio.play();return}catch(error){console.warn("تعذر تشغيل ملف الأذان",error);stopAdhanAudio()}
   }
   if("speechSynthesis" in window){
     speechSynthesis.cancel();
@@ -255,20 +293,39 @@ function renderDateStrip(){
   }).join("");
 }
 
-function formatRange(start,end){return `${start} — ${end}`}
+function formatTime(value){
+  const match=/^(\d{1,2}):(\d{2})$/.exec(value||"");
+  if(!match)return value||"";
+  const hour=Number(match[1]),minutes=match[2];
+  if(state.timeFormat!=="12")return `${String(hour).padStart(2,"0")}:${minutes}`;
+  return `${hour%12||12}:${minutes} ${hour<12?"ص":"م"}`;
+}
+function formatRange(start,end){return `${formatTime(start)} — ${formatTime(end)}`}
 function renderTasks(){
   const list=document.getElementById("routineList");
   list.innerHTML=state.tasks.map(task=>{
     const ranges={prayer:["prayerStart","prayerEnd"],work:["workStart","workEnd"],study:["studyStart","studyEnd"],exercise:["exerciseStart","exerciseEnd"],free:["freeStart","freeEnd"]};
     const range=ranges[task.key];
-    const time=task.key==="prayer"?"٥ صلوات اليوم":range?formatRange(state.schedule[range[0]],state.schedule[range[1]]):"جلسة مثبتة";
+    const time=task.key==="prayer"?"٥ صلوات اليوم":range?formatRange(state.schedule[range[0]],state.schedule[range[1]]):task.time?formatTime(task.time):"جلسة مثبتة";
     return `<div class="task-row ${task.done?"done":""}">
-      <input class="task-check" type="checkbox" data-task-id="${task.id}" ${task.done?"checked":""} aria-label="إكمال ${task.title}" />
-      <span class="task-icon" data-icon="${task.icon}"></span>
+      <input class="task-check" type="checkbox" data-task-id="${escapeHtml(task.id)}" ${task.done?"checked":""} aria-label="إكمال ${escapeHtml(task.title)}" />
+      <span class="task-icon" data-icon="${escapeHtml(task.icon)}"></span>
       <div class="task-info"><span class="task-name">${escapeHtml(task.title)}</span><span class="task-category">${escapeHtml(task.category)}</span></div>
-      <time class="task-time">${time}</time></div>`;
+      <time class="task-time">${escapeHtml(time)}</time>
+      <button class="task-delete-button" type="button" data-delete-task="${escapeHtml(task.id)}" aria-label="حذف المهمة ${escapeHtml(task.title)}"><span data-icon="trash"></span></button>
+    </div>`;
   }).join("");
   hydrateIcons(list);updateProgress();
+  list.querySelectorAll("[data-delete-task]").forEach(button=>button.addEventListener("click",()=>{
+    const task=state.tasks.find(item=>item.id===button.dataset.deleteTask);
+    if(!task||!window.confirm(`هل تريد حذف مهمة "${task.title}"؟`))return;
+    state.tasks=state.tasks.filter(item=>item.id!==task.id);
+    save("routineTasks",state.tasks);
+    renderTasks();renderAchievements();
+    const activeCategory=document.querySelector(".category-view.active")?.id.replace("View","");
+    if(activeCategory)renderCategory(activeCategory);
+    showToast("تم حذف المهمة");
+  }));
 }
 
 function getLevel(){return Math.floor(state.xp/500)+1}
@@ -302,12 +359,12 @@ function renderPrayers(){
     const time=normalizePrayerTime(times[prayer.key]);
     const next=!nextFound&&time&&time>now;
     if(next)nextFound=true;
-    return `<div class="prayer ${next?"next":""}"><span>${prayer.name}</span><strong>${time||"—"}</strong></div>`;
+    return `<div class="prayer ${next?"next":""}"><span>${prayer.name}</span><strong>${formatTime(time)||"—"}</strong></div>`;
   }).join("");
   const status=document.getElementById("prayerStatus");
   if(status&&state.prayerTimes){
     const selected=document.getElementById("regionSelect").selectedOptions[0]?.textContent||"المحافظة";
-    status.textContent=`${selected} • ${state.prayerTimes.date} • ${state.prayerTimes.method}`;
+    status.textContent=`${state.prayerTimes.offlineCached?"آخر مواقيت محفوظة • ":""}${selected} • ${state.prayerTimes.date} • ${state.prayerTimes.method}`;
   }
 }
 
@@ -323,20 +380,29 @@ async function loadPrayerTimes({quiet=false}={}){
   const governorate=document.getElementById("regionSelect").value;
   const requestId=++prayerRequestId;
   const status=document.getElementById("prayerStatus");
-  const cache=load("prayerTimesCache",null);
+  const dayKey=cairoDateKey();
+  const cache=load(`prayerTimesCache:${dayKey}:${governorate}`,load("prayerTimesCache",null));
+  const validCache=cache?.dayKey===dayKey&&cache?.governorate===governorate;
+  if(!navigator.onLine){
+    state.prayerTimes=validCache?{...cache,offlineCached:true}:null;
+    renderPrayers();
+    if(status)status.textContent=validCache?"لا يوجد اتصال؛ المعروض آخر مواقيت محفوظة لليوم.":"لا يوجد اتصال أو مواقيت محفوظة لهذه المنطقة اليوم.";
+    return;
+  }
   if(status&&!quiet)status.textContent="جاري جلب مواقيت اليوم من خدمة الحساب…";
   try{
     const result=await apiFetch(`/api/prayer-times?governorate=${encodeURIComponent(governorate)}`);
     if(requestId!==prayerRequestId||governorate!==document.getElementById("regionSelect").value)return;
     state.prayerTimes={...result,dayKey:cairoDateKey(),governorate};
     save("prayerTimesCache",state.prayerTimes);
+    save(`prayerTimesCache:${state.prayerTimes.dayKey}:${governorate}`,state.prayerTimes);
     renderPrayers();
     if(document.getElementById("prayerView").classList.contains("active"))renderCategory("prayer");
     schedulePrayerReminders();
   }catch(error){
     if(requestId!==prayerRequestId)return;
-    if(cache?.dayKey===cairoDateKey()&&cache?.governorate===governorate){
-      state.prayerTimes=cache;renderPrayers();
+    if(validCache){
+      state.prayerTimes={...cache,offlineCached:true};renderPrayers();
       if(status)status.textContent="تعذر التحديث؛ المعروض آخر مواقيت محفوظة لليوم.";
     }else{
       state.prayerTimes=null;renderPrayers();
@@ -385,7 +451,7 @@ function switchView(name){
   document.getElementById("pageTitle").textContent=titles[name];
   if(["prayer","exercise","work","study","free"].includes(name))renderCategory(name);
   if(name==="library")renderLibrary();
-  if(name==="groups"&&state.currentUser)void refreshChallenges().catch(error=>showToast(error.message));
+  if(name==="groups"&&state.currentUser&&state.serverReady)void refreshChallenges().catch(error=>showToast(error.message));
   if(name==="settings")renderSettings();
 }
 
@@ -410,7 +476,7 @@ function renderPrayerDetails(){
     <article class="prayer-detail ${index===2?"next":""} ${checks[prayer.key]?"prayer-done":""}">
       <span class="prayer-detail-icon" data-icon="mosque"></span>
       <div><strong>${prayer.name}</strong><small>${[2,4,4,3,4][index]} ركعات فرض</small></div>
-      <time>${normalizePrayerTime(timings[prayer.key])||"—"}</time>
+      <time>${formatTime(normalizePrayerTime(timings[prayer.key]))||"—"}</time>
       <input class="task-check prayer-check" type="checkbox" data-prayer-key="${prayer.key}" ${checks[prayer.key]?"checked":""} aria-label="إكمال صلاة ${prayer.name}" />
     </article>`).join("")}</div>`;
 }
@@ -440,16 +506,16 @@ function renderCategory(name){
       <article class="card adhkar-card">
         <div class="adhkar-heading"><span data-icon="sun"></span><div><p class="eyebrow">أذكار</p><h3>أذكار الصباح</h3></div><button type="button" class="secondary-button adhkar-toggle" data-adhkar="morning">عرض</button></div>
         <p class="adhkar-text" data-adhkar-text="morning" hidden>أصبحنا وأصبح الملك لله، والحمد لله، لا إله إلا الله وحده لا شريك له، له الملك وله الحمد وهو على كل شيء قدير.</p>
-        <button type="button" class="adhkar-count" data-adhkar-count="morning">استغفار 100 مرة</button>
       </article>
       <article class="card adhkar-card">
         <div class="adhkar-heading"><span data-icon="moon"></span><div><p class="eyebrow">أذكار</p><h3>أذكار المساء</h3></div><button type="button" class="secondary-button adhkar-toggle" data-adhkar="evening">عرض</button></div>
         <p class="adhkar-text" data-adhkar-text="evening" hidden>أمسينا وأمسى الملك لله، والحمد لله، لا إله إلا الله وحده لا شريك له، له الملك وله الحمد وهو على كل شيء قدير.</p>
-        <button type="button" class="adhkar-count" data-adhkar-count="evening">أذكار المساء 100 مرة</button>
       </article>
       <article class="card adhkar-card">
         <div class="adhkar-heading"><span data-icon="repeat"></span><div><p class="eyebrow">الاستغفار</p><h3>عداد الاستغفار</h3></div></div>
-        <div class="tasbih-counter"><button type="button" id="tasbihMinus" aria-label="تنقيص">−</button><strong id="tasbihCount">0</strong><button type="button" id="tasbihPlus" aria-label="زيادة">+</button></div>
+        <div class="tasbih-counter"><strong id="tasbihCount">0</strong><small>مرات إكمال 10,000: <b id="tasbihCycles">0</b></small></div>
+        <button type="button" class="adhkar-count" id="tasbihIncrement">تم الاستغفار</button>
+        <p class="tasbih-note">+1 XP لكل مرة، ومكافأة عند كل 100 مرة</p>
       </article>
     </div>`:"";
   const sessionDetails=["study","exercise","work","free"].includes(name)?`
@@ -490,17 +556,38 @@ function renderCategory(name){
     text.hidden=!text.hidden;
     button.textContent=text.hidden?"عرض":"إخفاء";
   }));
-  view.querySelectorAll(".adhkar-count").forEach(button=>button.addEventListener("click",()=>{
-    const key=`adhkar-${button.dataset.adhkarCount}`;
-    const count=Number(load(key,0))+1;
-    save(key,count);showToast(`تم الاستغفار ${count} مرة`);
-  }));
   const tasbihCount=document.getElementById("tasbihCount");
   if(tasbihCount){
     let count=load("tasbihCount",0);
-    tasbihCount.textContent=count;
-    view.querySelector("#tasbihPlus")?.addEventListener("click",()=>{count++;save("tasbihCount",count);tasbihCount.textContent=count});
-    view.querySelector("#tasbihMinus")?.addEventListener("click",()=>{count=Math.max(0,count-1);save("tasbihCount",count);tasbihCount.textContent=count});
+    let cycles=load("tasbihCycles",0);
+    if(!Number.isSafeInteger(count)||count<0)count=0;
+    if(!Number.isSafeInteger(cycles)||cycles<0)cycles=0;
+    const completedCycles=Math.floor(count/10_000);
+    if(completedCycles){
+      cycles+=completedCycles;
+      count%=10_000;
+    }
+    save("tasbihCount",count);save("tasbihCycles",cycles);
+    tasbihCount.textContent=count.toLocaleString("ar-EG");
+    view.querySelector("#tasbihCycles").textContent=cycles.toLocaleString("ar-EG");
+    view.querySelector("#tasbihIncrement")?.addEventListener("click",()=>{
+      count++;
+      state.xp++;
+      let message="تم تسجيل الاستغفار وإضافة 1 XP";
+      if(count%100===0){
+        state.xp+=10;
+        message="أحسنت! أتممت 100 استغفار وحصلت على 10 XP إضافية";
+      }
+      if(count===10_000){
+        count=0;cycles++;
+        message="أتممت 10,000 استغفار! بدأ عداد جديد";
+      }
+      save("tasbihCount",count);save("tasbihCycles",cycles);save("routineXp",state.xp);
+      tasbihCount.textContent=count.toLocaleString("ar-EG");
+      view.querySelector("#tasbihCycles").textContent=cycles.toLocaleString("ar-EG");
+      renderTasks();renderAchievements();syncChallengeScore();
+      showToast(message);
+    });
   }
   view.querySelector("#categoryRegionSelect")?.addEventListener("change",e=>{
     save("routineRegion",e.target.value);
@@ -789,6 +876,24 @@ document.getElementById("taskForm").addEventListener("submit",e=>{
   ["prayerStart","prayerEnd","workStart","workEnd","studyStart","studyEnd","exerciseStart","exerciseEnd","freeStart","freeEnd"].forEach(k=>state.schedule[k]=data.get(k));
   save("routineSchedule",state.schedule);renderTasks();dialog.close();showToast("تم حفظ روتين اليوم");
 });
+document.getElementById("addCustomTaskButton").addEventListener("click",()=>{
+  const titleInput=document.getElementById("customTaskTitle");
+  const title=titleInput.value.trim();
+  if(!title){titleInput.focus();showToast("اكتب اسم المهمة أولًا");return}
+  const categories={
+    "عام":{icon:"target"},"عمل":{icon:"briefcase"},"مذاكرة":{icon:"book"},
+    "تمرين":{icon:"dumbbell"},"عبادة":{icon:"mosque"},"راحة":{icon:"coffee"}
+  };
+  const category=document.getElementById("customTaskCategory").value;
+  const task={
+    id:`custom-${crypto.randomUUID?.()||Date.now()}`,
+    title,category,icon:categories[category]?.icon||"target",key:"custom",done:false,
+    time:document.getElementById("customTaskTime").value
+  };
+  state.tasks.push(task);save("routineTasks",state.tasks);
+  titleInput.value="";document.getElementById("customTaskTime").value="";
+  renderTasks();renderAchievements();showToast("تمت إضافة المهمة إلى روتينك");
+});
 
 const timerButton=document.getElementById("timerButton");
 timerButton.addEventListener("click",()=>state.timerRunning?pauseFocusTimer():startFocusTimer());
@@ -906,13 +1011,25 @@ document.getElementById("adhanFileInput").addEventListener("change",async e=>{
   const file=e.target.files?.[0];
   if(!file)return;
   if(!file.type.startsWith("audio/")&&!/\.(mp3|m4a|wav|ogg|aac|flac)$/i.test(file.name)){showToast("اختر ملف صوتي للأذان");return}
-  await storeAdhanFile(file);
-  document.getElementById("adhanFileStatus").textContent=`تم اختيار: ${file.name}`;
-  showToast("تم حفظ ملف الأذان على الجهاز");
-  e.target.value="";
+  try{
+    await storeAdhanFile(file);
+    document.getElementById("adhanFileStatus").textContent=`محفوظ على هذا الجهاز ويعمل دون إنترنت: ${file.name}`;
+    showToast("تم حفظ ملف الأذان على هذا الجهاز");
+  }catch(error){
+    console.error("تعذر حفظ ملف الأذان على الجهاز",error);
+    document.getElementById("adhanFileStatus").textContent="تعذر حفظ الملف على الجهاز؛ حاول اختيار ملف أصغر.";
+    showToast("تعذر حفظ ملف الأذان على الجهاز");
+  }finally{e.target.value=""}
 });
 document.getElementById("focusFullscreen").addEventListener("change",e=>{
   state.focusFullscreen=e.target.checked;save("focusFullscreen",state.focusFullscreen);
+});
+document.getElementById("timeFormatSelect").addEventListener("change",e=>{
+  state.timeFormat=e.target.value==="12"?"12":"24";
+  save("timeFormat",state.timeFormat);
+  renderTasks();renderPrayers();
+  const activeCategory=document.querySelector(".category-view.active")?.id.replace("View","");
+  if(activeCategory)renderCategory(activeCategory);
 });
 document.getElementById("reminderButton").addEventListener("click",()=>void enableNotifications());
 document.querySelectorAll(".library-tab").forEach(tab=>tab.addEventListener("click",()=>{
@@ -982,7 +1099,7 @@ document.getElementById("soundToggle").addEventListener("change",e=>{
   state.soundEnabled=e.target.checked;save("soundEnabled",state.soundEnabled);
   showToast(state.soundEnabled?"تم تشغيل صوت المؤقت":"تم إيقاف صوت المؤقت");
 });
-document.getElementById("joinChallenge").addEventListener("click",()=>joinChallengeDialog.showModal());
+document.getElementById("joinChallenge").addEventListener("click",()=>{if(canManageChallenges())joinChallengeDialog.showModal()});
 document.getElementById("inviteButton").addEventListener("click",async()=>{
   const code=state.challenges[0]?.code;
   if(!code){showToast("أنشئ تحديًا أولًا لدعوة أصدقائك");return}
@@ -992,12 +1109,18 @@ document.getElementById("inviteButton").addEventListener("click",async()=>{
 
 const createChallengeDialog=document.getElementById("createChallengeDialog");
 const joinChallengeDialog=document.getElementById("joinChallengeDialog");
-document.getElementById("createChallengeButton").addEventListener("click",()=>createChallengeDialog.showModal());
-document.getElementById("joinChallengeButton").addEventListener("click",()=>joinChallengeDialog.showModal());
+function canManageChallenges(){
+  if(state.serverReady&&navigator.onLine)return true;
+  showToast("إنشاء التحديات والانضمام إليها يحتاجان اتصالًا بالإنترنت وتسجيل دخول صالحًا.");
+  return false;
+}
+document.getElementById("createChallengeButton").addEventListener("click",()=>{if(canManageChallenges())createChallengeDialog.showModal()});
+document.getElementById("joinChallengeButton").addEventListener("click",()=>{if(canManageChallenges())joinChallengeDialog.showModal()});
 document.querySelectorAll(".dialog-close").forEach(button=>button.addEventListener("click",()=>button.closest("dialog").close()));
 
 document.getElementById("createChallengeForm").addEventListener("submit",e=>{
   e.preventDefault();
+  if(!canManageChallenges())return;
   const form=e.currentTarget;
   void (async()=>{
     try{
@@ -1013,6 +1136,7 @@ document.getElementById("createChallengeForm").addEventListener("submit",e=>{
 });
 document.getElementById("joinChallengeForm").addEventListener("submit",e=>{
   e.preventDefault();
+  if(!canManageChallenges())return;
   const form=e.currentTarget;
   void (async()=>{
     try{
@@ -1032,38 +1156,80 @@ function renderChallengeList(){
   if(!list)return;
   list.innerHTML=state.challenges.length?state.challenges.map(challenge=>`
     <article class="shared-challenge">
-      <div class="shared-challenge-heading"><div><strong>${escapeHtml(challenge.name)}</strong><small>${challenge.days} أيام • ${challenge.members} مشتركين • الكود ${escapeHtml(challenge.code)}</small></div></div>
+      <div class="shared-challenge-heading">
+        <div><strong>${escapeHtml(challenge.name)}</strong><small>${challenge.days} أيام • ${challenge.members} مشتركين • الكود ${escapeHtml(challenge.code)}</small></div>
+        <button class="challenge-remove-button" type="button" data-remove-challenge="${escapeHtml(challenge.code)}" data-owner="${challenge.isOwner===true?"true":challenge.isOwner===false?"false":"unknown"}" ${state.serverReady&&typeof challenge.isOwner==="boolean"?"":"disabled"}>
+          <span data-icon="trash"></span>${challenge.isOwner===true?"حذف التحدي":challenge.isOwner===false?"مغادرة التحدي":"جارٍ تحديث بيانات التحدي"}
+        </button>
+      </div>
       <div class="leaderboard">${(challenge.leaderboard||[]).map((member,index)=>`
         <div class="leader-row"><span class="rank">${index+1}</span><span class="leader-avatar">${escapeHtml(member.name.slice(0,1))}</span><strong>${escapeHtml(member.name)}</strong><span class="leader-xp">${Number(member.score).toLocaleString("en-US")} XP</span></div>
       `).join("")}</div>
     </article>`).join(""):`<div class="empty-state"><span data-icon="users"></span><strong>لسه مفيش تحديات</strong><p>أنشئ تحدي وشارك الكود وكلمة المرور مع أصحابك.</p></div>`;
   hydrateIcons(list);
+  list.querySelectorAll("[data-remove-challenge]").forEach(button=>button.addEventListener("click",()=>{
+    if(!state.serverReady||!navigator.onLine){showToast("تحتاج اتصالًا بالإنترنت لإدارة التحدي");return}
+    const owner=button.dataset.owner==="true";
+    const action=owner?"حذف التحدي نهائيًا من جميع الأعضاء":"مغادرة هذا التحدي";
+    if(!window.confirm(`هل تريد ${action}؟`))return;
+    void (async()=>{
+      try{
+        const code=button.dataset.removeChallenge;
+        const result=await apiFetch(`/api/challenges/${encodeURIComponent(code)}`,{method:"DELETE"});
+        await refreshChallenges();
+        showToast(result.deleted?"تم حذف التحدي": "غادرت التحدي");
+      }catch(error){showToast(error.message)}
+    })();
+  }));
   const count=document.getElementById("joinedChallengeCount");
   if(count)count.textContent=`${state.challenges.length} تحديات`;
 }
 
 async function refreshChallenges(){
-  const result=await apiFetch("/api/challenges");
-  state.challenges=result.challenges;
-  renderChallengeList();
+  if(!state.serverReady)throw new Error("التحديات المشتركة تحتاج اتصالًا بحسابك.");
+  try{
+    const result=await apiFetch("/api/challenges");
+    state.challenges=result.challenges;
+    save("challengeCache",state.challenges);
+    renderChallengeList();
+  }catch(error){
+    state.serverReady=false;
+    setConnectionStatus();
+    throw error;
+  }
 }
 
 function syncChallengeScore(){
   if(!state.currentUser)return;
-  void apiFetch("/api/challenges/score",{method:"POST",body:JSON.stringify({score:state.xp})})
-    .then(()=>refreshChallenges()).catch(error=>console.warn("تعذر تحديث نقاط التحدي",error));
+  save("pendingChallengeScore",state.xp);
+  void syncPendingChallengeScore();
+}
+async function syncPendingChallengeScore(){
+  if(!state.serverReady||!navigator.onLine||challengeScoreSyncInFlight)return;
+  const pendingScore=load("pendingChallengeScore",null);
+  if(!Number.isFinite(pendingScore))return;
+  challengeScoreSyncInFlight=true;
+  try{
+    await apiFetch("/api/challenges/score",{method:"POST",body:JSON.stringify({score:pendingScore})});
+    if(load("pendingChallengeScore",null)===pendingScore)localStorage.removeItem(storageKey("pendingChallengeScore"));
+    await refreshChallenges();
+  }catch(error){
+    state.serverReady=false;
+    console.warn("تعذر تحديث نقاط التحدي",error);
+  }finally{
+    challengeScoreSyncInFlight=false;
+    setConnectionStatus();
+    if(state.serverReady&&load("pendingChallengeScore",null)!==null)void syncPendingChallengeScore();
+  }
 }
 
 function renderSettings(){
   if(!state.currentUser)return;
   document.getElementById("settingsName").textContent=state.name;
   document.getElementById("settingsEmail").textContent=state.currentUser.email;
-  document.getElementById("settingsAvatar").textContent=state.name[0]||"م";
   document.getElementById("settingsLevel").textContent=`المستوى ${getLevel()}`;
 }
 function applyUser(){
-  document.getElementById("profileName").textContent=state.name;
-  document.getElementById("profileAvatar").textContent=state.name[0]||"م";
   const hour=new Date().getHours();document.getElementById("greeting").textContent=hour<12?"صباح الخير":hour<18?"مساء الخير":"مساء هادئ";
 }
 function setAuthMessage(text){document.getElementById("authMessage").textContent=text}
@@ -1085,8 +1251,10 @@ function loadAccountData(user){
   state.sessionCount=load("sessionCount",5);
   state.workMinutes=load("workMinutes",50);
   state.breakMinutes=load("breakMinutes",10);
-  const cachedPrayerTimes=load("prayerTimesCache",null);
-  state.prayerTimes=cachedPrayerTimes?.dayKey===cairoDateKey()?cachedPrayerTimes:null;
+  const dayKey=cairoDateKey(),governorate=document.getElementById("regionSelect").value;
+  const cachedPrayerTimes=load(`prayerTimesCache:${dayKey}:${governorate}`,load("prayerTimesCache",null));
+  state.prayerTimes=cachedPrayerTimes?.dayKey===dayKey&&cachedPrayerTimes?.governorate===governorate
+    ?{...cachedPrayerTimes,offlineCached:!navigator.onLine}:null;
   const savedLibrary=load("soundLibrary",defaultLibrary);
   state.library={
     study:(savedLibrary?.study||[]).filter(item=>item.fileId),
@@ -1098,7 +1266,8 @@ function loadAccountData(user){
   state.adhanEnabled=load("adhanEnabled",false);
   state.adhanVolume=load("adhanVolume",70);
   state.focusFullscreen=load("focusFullscreen",true);
-  state.challenges=[];
+  state.timeFormat=load("timeFormat","24");
+  state.challenges=load("challengeCache",[]);
   const timer=load("focusTimer",null);
   state.isBreak=Boolean(timer?.isBreak);
   state.currentSession=timer?.currentSession||1;
@@ -1106,20 +1275,31 @@ function loadAccountData(user){
   state.timerRunning=Boolean(state.timerEndAt);
   state.timerSeconds=state.timerEndAt?Math.max(0,Math.ceil((state.timerEndAt-Date.now())/1000)):(timer?.remaining??state.workMinutes*60);
 }
-async function startApp(user){
+async function startApp(user,{offline=false}={}){
+  state.offlineMode=offline;
+  state.serverReady=!offline&&navigator.onLine;
+  if(!offline)cacheUserProfile(user);
+  document.getElementById("regionSelect").value=load("routineRegion","cairo");
   loadAccountData(user);
   document.getElementById("loginScreen").hidden=true;
   document.getElementById("appShell").hidden=false;
   document.body.classList.toggle("dark",load("routineTheme","light")==="dark");
-  document.getElementById("regionSelect").value=load("routineRegion","cairo");
   document.getElementById("sessionCount").value=state.sessionCount;
   document.getElementById("workMinutes").value=state.workMinutes;
   document.getElementById("breakMinutes").value=state.breakMinutes;
+  document.getElementById("timeFormatSelect").value=state.timeFormat;
   applyUser();hydrateIcons();
   renderDateStrip();renderTasks();renderPrayers();renderAchievements();renderTimer();renderChallengeList();updateTimerButton();renderReminderButton();
   renderLibrary();
+  void getAdhanFile().then(record=>{
+    if(record?.blob)document.getElementById("adhanFileStatus").textContent=`محفوظ على هذا الجهاز ويعمل دون إنترنت: ${record.name||"ملف الأذان"}`;
+  }).catch(error=>console.warn("تعذر قراءة ملف الأذان المحفوظ",error));
+  setConnectionStatus();
   void loadPrayerTimes({quiet:true});
-  try{await refreshChallenges()}catch(error){showToast(error.message)}
+  if(state.serverReady){
+    try{await refreshChallenges();void syncPendingChallengeScore()}
+    catch(error){console.warn("تعذر تحديث بيانات التحديات",error);state.serverReady=false;setConnectionStatus()}
+  }
   if(state.timerRunning){tickFocusTimer();timerInterval=setInterval(tickFocusTimer,1000)}
   if(state.notificationEnabled||state.adhanEnabled)schedulePrayerReminders();
   clearInterval(prayerDateInterval);
@@ -1140,6 +1320,8 @@ document.getElementById("loginForm").addEventListener("submit",e=>{
           name:data.get("name"),email:data.get("email"),password:data.get("password")
         })
       });
+      state.serverReady=true;
+      state.offlineMode=false;
       form.reset();await startApp(user);
     }catch(error){setAuthMessage(error.message)}
     finally{button.disabled=false}
@@ -1166,15 +1348,14 @@ function logoutApp(){
   pauseFocusTimer();
   clearInterval(timerInterval);clearInterval(prayerReminderInterval);clearInterval(prayerDateInterval);
   stopLibraryAudio();
-  if(state.adhanAudio){state.adhanAudio.pause();state.adhanAudio=null}
+  stopAdhanAudio();
+  localStorage.removeItem("routine:lastUser");
   state.currentUser=null;
+  state.serverReady=false;
   document.getElementById("appShell").hidden=true;
   document.getElementById("loginScreen").hidden=false;
   logoutInProgress=false;
 }
-document.getElementById("logoutButton").addEventListener("click",()=>{
-  switchView("settings");
-});
 document.getElementById("settingsLogoutButton").addEventListener("click",logoutApp);
 
 document.getElementById("forgotPasswordButton").addEventListener("click",()=>{
@@ -1253,17 +1434,50 @@ async function boot(){
   document.getElementById("loginScreen").hidden=false;
   try{
     const {user}=await apiFetch("/api/session");
-    if(user)await startApp(user);
+    if(user){state.serverReady=true;await startApp(user)}
+    else{
+      const cachedUser=loadCachedUser();
+      if(cachedUser)await startApp(cachedUser,{offline:true});
+      else setConnectionStatus();
+    }
   }catch(error){
-    setAuthMessage("تعذر تشغيل نسخة الصفحة. أعد تحميل الصفحة وحاول مرة أخرى.");
+    const cachedUser=loadCachedUser();
+    if(cachedUser)await startApp(cachedUser,{offline:true});
+    else setAuthMessage("يلزم الاتصال بالإنترنت لتسجيل الدخول أول مرة.");
   }
 }
 
+async function reconnectApp(){
+  if(!navigator.onLine){setConnectionStatus();return}
+  if(!state.currentUser){setConnectionStatus();return}
+  try{
+    const {user}=await apiFetch("/api/session");
+    if(!user||user.email!==state.currentUser.email){
+      state.serverReady=false;setConnectionStatus();
+      showToast("اتصل الإنترنت؛ سجّل الدخول مجددًا لمزامنة التحديات.");
+      return;
+    }
+    state.serverReady=true;state.offlineMode=false;cacheUserProfile(user);setConnectionStatus();
+    await Promise.allSettled([loadPrayerTimes({quiet:true}),refreshChallenges()]);
+    void syncPendingChallengeScore();
+  }catch(error){
+    state.serverReady=false;setConnectionStatus();
+    console.warn("تعذر إعادة الاتصال بالخادم",error);
+  }
+}
+window.addEventListener("online",()=>void reconnectApp());
+window.addEventListener("offline",setConnectionStatus);
+document.getElementById("connectionStatus").addEventListener("click",()=>void reconnectApp());
+
 document.addEventListener("visibilitychange",()=>{
   if(document.visibilityState==="visible"){
+    if(navigator.onLine&&state.currentUser&&!state.serverReady)void reconnectApp();
     if(state.timerRunning)tickFocusTimer();
     if(state.notificationEnabled)schedulePrayerReminders();
   }
 });
-window.addEventListener("focus",()=>{if(state.prayerTimes?.dayKey!==cairoDateKey()&&state.currentUser)void loadPrayerTimes({quiet:true})});
+window.addEventListener("focus",()=>{
+  if(state.prayerTimes?.dayKey!==cairoDateKey()&&state.currentUser)void loadPrayerTimes({quiet:true});
+  if(navigator.onLine&&state.currentUser&&!state.serverReady)void reconnectApp();
+});
 void boot();

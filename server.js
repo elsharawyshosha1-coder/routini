@@ -217,7 +217,7 @@ async function currentUser(req) {
   return session || null;
 }
 
-function publicChallenge(challenge, data) {
+function publicChallenge(challenge, data, viewerId) {
   const users = new Map(data.users.map(user => [user.id, user]));
   const leaderboard = challenge.members.map(userId => ({
     name: users.get(userId)?.name || "مستخدم",
@@ -229,12 +229,13 @@ function publicChallenge(challenge, data) {
     days: challenge.days,
     members: challenge.members.length,
     owner: challenge.ownerName,
+    isOwner: challenge.ownerId === viewerId,
     leaderboard
   };
 }
 
 async function handleApi(req, res, url) {
-  if (req.method === "POST" && req.headers.origin) {
+  if (["POST", "DELETE"].includes(req.method) && req.headers.origin) {
     try {
       if (new URL(req.headers.origin).host !== req.headers.host) return sendJson(res, 403, { error: "الطلب غير مسموح" });
     } catch {
@@ -410,7 +411,30 @@ async function handleApi(req, res, url) {
   if (req.method === "GET" && url.pathname === "/api/challenges") {
     const data = await readData();
     const challenges = data.challenges.filter(challenge => challenge.members.includes(user.id));
-    return sendJson(res, 200, { challenges: challenges.map(challenge => publicChallenge(challenge, data)) });
+    return sendJson(res, 200, { challenges: challenges.map(challenge => publicChallenge(challenge, data, user.id)) });
+  }
+
+  if (req.method === "DELETE" && url.pathname.startsWith("/api/challenges/")) {
+    let code;
+    try { code = decodeURIComponent(url.pathname.slice("/api/challenges/".length)); }
+    catch { return sendJson(res, 400, { error: "كود التحدي غير صالح" }); }
+    if (!/^\d{6}$/.test(code)) return sendJson(res, 400, { error: "كود التحدي غير صالح" });
+    const result = await updateData(data => {
+      const index = data.challenges.findIndex(challenge => challenge.code === code);
+      if (index < 0) return { notFound: true };
+      const challenge = data.challenges[index];
+      if (!challenge.members.includes(user.id)) return { forbidden: true };
+      if (challenge.ownerId === user.id) {
+        data.challenges.splice(index, 1);
+        return { deleted: true };
+      }
+      challenge.members = challenge.members.filter(memberId => memberId !== user.id);
+      if (challenge.scores) delete challenge.scores[user.id];
+      return { left: true };
+    });
+    if (result.notFound) return sendJson(res, 404, { error: "التحدي غير موجود" });
+    if (result.forbidden) return sendJson(res, 403, { error: "لست عضوًا في هذا التحدي" });
+    return sendJson(res, 200, result);
   }
 
   if (req.method === "POST" && url.pathname === "/api/challenges") {
@@ -432,7 +456,7 @@ async function handleApi(req, res, url) {
         members: [user.id], scores: { [user.id]: Number(body.score) || 0 }, createdAt: new Date().toISOString()
       };
       data.challenges.push(created);
-      return publicChallenge(created, data);
+      return publicChallenge(created, data, user.id);
     });
     return sendJson(res, 201, { challenge });
   }
@@ -445,7 +469,7 @@ async function handleApi(req, res, url) {
       if (!found.members.includes(user.id)) found.members.push(user.id);
       found.scores ||= {};
       found.scores[user.id] = Number(body.score) || 0;
-      return publicChallenge(found, data);
+      return publicChallenge(found, data, user.id);
     });
     if (!challenge) return sendJson(res, 401, { error: "الكود أو كلمة المرور غير صحيحة" });
     return sendJson(res, 200, { challenge });

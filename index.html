@@ -65,17 +65,13 @@
           <button class="nav-item" data-view="achievements" aria-label="المستويات"><span class="nav-icon" data-icon="award"></span><span>المستويات</span></button>
           <button class="nav-item" data-view="settings" aria-label="الخيارات"><span class="nav-icon" data-icon="settings"></span><span>الخيارات</span></button>
         </nav>
-        <button class="sidebar-profile" id="logoutButton" type="button" title="عرض خيارات المستخدم" aria-label="عرض خيارات المستخدم">
-          <span class="avatar" id="profileAvatar">م</span>
-          <span class="profile-copy"><strong id="profileName">محمد</strong><small id="profileLevel">المستوى 3</small></span>
-          <span class="logout-mark" data-icon="settings"></span>
-        </button>
       </aside>
 
       <main class="main">
         <header class="topbar">
           <div><p class="eyebrow" id="greeting">صباح الخير</p><h1 id="pageTitle">روتين اليوم</h1></div>
           <div class="top-actions">
+            <button class="connection-status" id="connectionStatus" type="button" title="اضغط لمحاولة المزامنة" aria-live="polite">جاري الاتصال</button>
             <button class="icon-button notification-button" id="reminderButton" aria-label="تفعيل التنبيهات" title="تفعيل تنبيهات الصلاة والتركيز"><span data-icon="bell"></span></button>
             <button class="icon-button" id="themeButton" aria-label="تبديل النمط"><span data-icon="moon"></span></button>
             <button class="add-button" id="addTaskButton"><span data-icon="plus"></span><b>مهمة جديدة</b></button>
@@ -237,7 +233,6 @@
           <div class="settings-layout">
             <aside class="card settings-profile">
               <img class="settings-logo" src="app-icon.png" alt="شعار روتيني" />
-              <span class="settings-avatar" id="settingsAvatar">م</span>
               <h2 id="settingsName">المستخدم</h2>
               <p id="settingsEmail">email@example.com</p>
               <span class="settings-level" id="settingsLevel">المستوى 1</span>
@@ -260,6 +255,16 @@
                 <p class="eyebrow">الجلسات</p><h2>شاشة التركيز</h2>
                 <p class="settings-note">ساعة رقمية بملء الشاشة، بخلفية سوداء وأرقام بيضاء.</p>
                 <label class="settings-switch"><span><strong>ملء الشاشة عند بدء الجلسة</strong><small>عند دعم الجهاز</small></span><input id="focusFullscreen" type="checkbox" /><span class="toggle-track"></span></label>
+              </section>
+
+              <section class="card settings-card">
+                <p class="eyebrow">العرض</p><h2>تنسيق الوقت</h2>
+                <label for="timeFormatSelect">اختر تنسيق أوقات الصلاة والمهام
+                  <select id="timeFormatSelect">
+                    <option value="12">12 ساعة</option>
+                    <option value="24">24 ساعة</option>
+                  </select>
+                </label>
               </section>
 
               <section class="card settings-card">
@@ -329,14 +334,33 @@
 
     <dialog id="taskDialog">
       <form id="taskForm">
-        <div class="dialog-heading"><h2>تعديل روتين اليوم</h2><button type="button" class="icon-button" id="closeDialog" aria-label="إغلاق">×</button></div>
+        <div class="dialog-heading"><h2>إدارة مهام روتين اليوم</h2><button type="button" class="icon-button" id="closeDialog" aria-label="إغلاق">×</button></div>
+        <section class="task-add-section">
+          <p class="eyebrow">إضافة مهمة جديدة</p>
+          <label for="customTaskTitle">اسم المهمة<input id="customTaskTitle" maxlength="60" placeholder="مثال: قراءة كتاب" /></label>
+          <div class="form-row">
+            <label for="customTaskCategory">التصنيف
+              <select id="customTaskCategory">
+                <option value="عام">عام</option>
+                <option value="عمل">عمل</option>
+                <option value="مذاكرة">مذاكرة</option>
+                <option value="تمرين">تمرين</option>
+                <option value="عبادة">عبادة</option>
+                <option value="راحة">راحة</option>
+              </select>
+            </label>
+            <label for="customTaskTime">موعد اختياري<input id="customTaskTime" type="time" /></label>
+          </div>
+          <button class="secondary-button full" id="addCustomTaskButton" type="button"><span data-icon="plus"></span> إضافة إلى الروتين</button>
+        </section>
+        <p class="eyebrow">مواعيد الأنشطة الأساسية</p>
         <div class="schedule-fields">
           <label><span data-icon="briefcase"></span><b>العمل</b><div class="range-row"><input name="workStart" type="time" value="09:00" /><span>إلى</span><input name="workEnd" type="time" value="14:00" /></div></label>
           <label><span data-icon="book"></span><b>المذاكرة</b><div class="range-row"><input name="studyStart" type="time" value="16:00" /><span>إلى</span><input name="studyEnd" type="time" value="18:00" /></div></label>
           <label><span data-icon="dumbbell"></span><b>التمرين</b><div class="range-row"><input name="exerciseStart" type="time" value="07:00" /><span>إلى</span><input name="exerciseEnd" type="time" value="08:00" /></div></label>
           <label><span data-icon="coffee"></span><b>وقت الفراغ</b><div class="range-row"><input name="freeStart" type="time" value="19:30" /><span>إلى</span><input name="freeEnd" type="time" value="21:00" /></div></label>
         </div>
-        <button class="primary-button full" type="submit">حفظ الجدول</button>
+        <button class="primary-button full" type="submit">حفظ المواعيد</button>
       </form>
     </dialog>
 
