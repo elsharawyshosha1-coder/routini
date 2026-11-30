@@ -6,3 +6,7 @@ data.json.tmp
 node_modules/
 .vercel
 .env*
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
