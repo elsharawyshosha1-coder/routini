@@ -8,6 +8,7 @@ import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.media.MediaPlayer;
@@ -27,6 +28,7 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -66,11 +68,13 @@ public class MainActivity extends Activity {
     private static final String[] TASK_IDS = {"prayer", "work", "study", "exercise", "focus", "free"};
     private static final String[] TASK_NAMES = {"الصلاة والعبادة", "العمل", "المذاكرة", "التمرين", "جلسة التركيز", "وقت الفراغ"};
     private static final String[] TASK_CATEGORIES = {"عبادة", "عمل", "تعليم", "صحة", "تركيز", "راحة"};
-    private static final int BLUE = Color.rgb(23, 104, 199);
-    private static final int INK = Color.rgb(35, 49, 67);
-    private static final int MUTED = Color.rgb(106, 122, 141);
-    private static final int BACKGROUND = Color.rgb(243, 247, 252);
-    private static final int GREEN = Color.rgb(43, 125, 91);
+    private static final int BLUE = Color.rgb(35, 105, 235);
+    private static final int NAVY = Color.rgb(19, 39, 68);
+    private static final int INK = Color.rgb(30, 45, 67);
+    private static final int MUTED = Color.rgb(109, 125, 146);
+    private static final int BACKGROUND = Color.rgb(242, 246, 252);
+    private static final int GREEN = Color.rgb(35, 137, 101);
+    private static final int BORDER = Color.rgb(228, 235, 245);
     private static final String[] LIBRARY_CATEGORIES = {"المذاكرة", "التمرين", "العمل", "الفراغ"};
 
     private final ExecutorService network = Executors.newSingleThreadExecutor();
@@ -166,7 +170,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(BLUE);
+        getWindow().setStatusBarColor(NAVY);
         getWindow().setNavigationBarColor(BACKGROUND);
         getWindow().getDecorView().setSystemUiVisibility(0);
         sessionPreferences = getSharedPreferences("routini_session_meta", MODE_PRIVATE);
@@ -253,6 +257,7 @@ public class MainActivity extends Activity {
     private void renderStartup() {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.setBackgroundColor(BACKGROUND);
         applySystemInsets(root);
         if (userEmail.isEmpty()) {
@@ -262,7 +267,10 @@ public class MainActivity extends Activity {
             panel.setPadding(dp(24), dp(44), dp(24), dp(28));
             panel.setGravity(Gravity.CENTER_HORIZONTAL);
             scroll.addView(panel);
-            panel.addView(text("روتيني", 34, BLUE, true));
+            ImageView logo = new ImageView(this);
+            logo.setImageResource(R.drawable.app_icon);
+            panel.addView(logo, new LinearLayout.LayoutParams(dp(78), dp(78)));
+            panel.addView(text("روتيني", 34, NAVY, true), margin(0, 12, 0, 0));
             panel.addView(text("خطوات صغيرة، تقدم حقيقي", 15, MUTED, false), margin(0, 0, 0, 24));
             panel.addView(text(registerMode ? "إنشاء حساب جديد" : "مرحبًا بعودتك", 23, INK, true), margin(0, 0, 0, 16));
             EditText name = field("الاسم", false);
@@ -332,10 +340,23 @@ public class MainActivity extends Activity {
     private void renderPage() {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.setBackgroundColor(BACKGROUND);
         applySystemInsets(root);
-        TextView header = text("روتيني  •  " + pageTitle(), 21, BLUE, true);
-        header.setPadding(dp(18), dp(16), dp(18), dp(14));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        header.setPadding(dp(18), dp(11), dp(18), dp(11));
+        header.setBackgroundColor(NAVY);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.app_icon);
+        header.addView(logo, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.VERTICAL);
+        brand.setPadding(0, 0, dp(10), 0);
+        brand.addView(text("روتيني", 17, Color.WHITE, true));
+        brand.addView(text(pageTitle(), 12, Color.rgb(197, 216, 245), false));
+        header.addView(brand);
         root.addView(header);
 
         ScrollView scroll = new ScrollView(this);
@@ -715,13 +736,14 @@ public class MainActivity extends Activity {
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setBackgroundColor(Color.WHITE);
-        nav.setPadding(dp(4), dp(5), dp(4), dp(5));
+        nav.setPadding(dp(7), dp(5), dp(7), dp(5));
         for (int i = 0; i < PAGES.length; i++) {
             final String page = PAGES[i];
             Button tab = button(PAGE_LABELS[i], currentPage.equals(page) ? BLUE : Color.WHITE);
             if (!currentPage.equals(page)) tab.setTextColor(MUTED);
             tab.setTextSize(11);
-            nav.addView(tab, new LinearLayout.LayoutParams(dp(64), dp(48)));
+            tab.setPadding(dp(4), 0, dp(4), 0);
+            nav.addView(tab, new LinearLayout.LayoutParams(dp(66), dp(46)));
             tab.setOnClickListener(view -> navigate(page));
         }
         HorizontalScrollView navScroll = new HorizontalScrollView(this);
@@ -1578,9 +1600,9 @@ public class MainActivity extends Activity {
     private LinearLayout cardContainer() {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(15), dp(13), dp(15), dp(13));
-        panel.setBackgroundColor(Color.WHITE);
-        panel.setElevation(dp(2));
+        panel.setPadding(dp(16), dp(15), dp(16), dp(15));
+        panel.setBackground(roundedBackground(Color.WHITE, 17, BORDER));
+        panel.setElevation(dp(3));
         content.addView(panel, margin(0, 3, 0, 8));
         return panel;
     }
@@ -1608,8 +1630,8 @@ public class MainActivity extends Activity {
         input.setSingleLine(true);
         input.setTextSize(15);
         input.setHint(hint);
-        input.setPadding(dp(12), dp(8), dp(12), dp(8));
-        input.setBackgroundColor(Color.WHITE);
+        input.setPadding(dp(14), dp(8), dp(14), dp(8));
+        input.setBackground(roundedBackground(Color.WHITE, 13, BORDER));
         input.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         if (password) input.setInputType(129);
         return input;
@@ -1628,10 +1650,36 @@ public class MainActivity extends Activity {
         button.setTextSize(13);
         button.setMinWidth(0);
         button.setAllCaps(false);
+        button.setPadding(dp(10), dp(5), dp(10), dp(5));
         button.setTextColor(background == BLUE || background == GREEN || background == Color.rgb(166, 76, 69)
                 ? Color.WHITE : INK);
-        button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(background));
+        if (background == BLUE) {
+            button.setBackground(gradientBackground(
+                    Color.rgb(35, 105, 235), Color.rgb(75, 141, 255), 13));
+        } else if (background == GREEN) {
+            button.setBackground(gradientBackground(
+                    Color.rgb(28, 126, 91), Color.rgb(61, 164, 120), 13));
+        } else {
+            button.setBackground(roundedBackground(background, 13,
+                    background == Color.WHITE || background == Color.TRANSPARENT ? BORDER : background));
+        }
+        button.setElevation(background == Color.TRANSPARENT ? 0 : dp(1));
         return button;
+    }
+
+    private GradientDrawable gradientBackground(int start, int end, int radius) {
+        GradientDrawable drawable = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, new int[]{start, end});
+        drawable.setCornerRadius(dp(radius));
+        return drawable;
+    }
+
+    private GradientDrawable roundedBackground(int color, int radius, int strokeColor) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        if (strokeColor != Color.TRANSPARENT) drawable.setStroke(dp(1), strokeColor);
+        return drawable;
     }
 
     private LinearLayout.LayoutParams fullWidth() {
