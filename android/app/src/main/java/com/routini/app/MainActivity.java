@@ -32,6 +32,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.ProgressBar;
+import android.widget.PopupMenu;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -68,11 +70,11 @@ public class MainActivity extends Activity {
     private static final String[] TASK_IDS = {"prayer", "work", "study", "exercise", "focus", "free"};
     private static final String[] TASK_NAMES = {"الصلاة والعبادة", "العمل", "المذاكرة", "التمرين", "جلسة التركيز", "وقت الفراغ"};
     private static final String[] TASK_CATEGORIES = {"عبادة", "عمل", "تعليم", "صحة", "تركيز", "راحة"};
-    private static final int BLUE = Color.rgb(35, 105, 235);
+    private static final int BLUE = Color.rgb(23, 104, 199);
     private static final int NAVY = Color.rgb(19, 39, 68);
-    private static final int INK = Color.rgb(30, 45, 67);
-    private static final int MUTED = Color.rgb(109, 125, 146);
-    private static final int BACKGROUND = Color.rgb(242, 246, 252);
+    private static final int INK = Color.rgb(23, 40, 58);
+    private static final int MUTED = Color.rgb(113, 130, 153);
+    private static final int BACKGROUND = Color.rgb(243, 247, 252);
     private static final int GREEN = Color.rgb(35, 137, 101);
     private static final int BORDER = Color.rgb(228, 235, 245);
     private static final String[] LIBRARY_CATEGORIES = {"المذاكرة", "التمرين", "العمل", "الفراغ"};
@@ -380,11 +382,59 @@ public class MainActivity extends Activity {
     }
 
     private void renderHomePage() {
-        card("أهلًا " + (userName.isEmpty() ? "بك" : userName) + " 👋",
-                "خطة اليوم • " + new SimpleDateFormat("EEEE d MMMM", new Locale("ar")).format(new Date()));
+        LinearLayout welcome = cardContainer();
+        welcome.setBackground(gradientBackground(NAVY, BLUE, 18));
+        welcome.addView(text("أهلًا " + (userName.isEmpty() ? "بك" : userName) + " 👋",
+                22, Color.WHITE, true));
+        welcome.addView(text(new SimpleDateFormat("EEEE، d MMMM", new Locale("ar")).format(new Date())
+                + "  •  خلي يومك أخف بخطوة ورا خطوة", 13, Color.rgb(218, 231, 251), false),
+                margin(0, 7, 0, 2));
+        LinearLayout levelBadge = new LinearLayout(this);
+        levelBadge.setGravity(Gravity.CENTER_VERTICAL);
+        TextView level = text("المستوى " + (xp / 500 + 1), 12, Color.WHITE, true);
+        level.setPadding(dp(11), dp(6), dp(11), dp(6));
+        level.setBackground(roundedBackground(Color.rgb(54, 113, 204), 20, Color.TRANSPARENT));
+        levelBadge.addView(level);
+        welcome.addView(levelBadge, margin(0, 12, 0, 0));
+
         int done = completedTaskCount();
         int total = tasks.length();
-        card("مستواك " + (xp / 500 + 1), xp + " XP   •   أنجزت " + done + " من " + total + " مهام   •   تركيز " + focusMinutes + " دقيقة");
+        int progress = total == 0 ? 0 : done * 100 / total;
+        LinearLayout summary = cardContainer();
+        LinearLayout summaryHead = new LinearLayout(this);
+        summaryHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView summaryTitle = text("تقدم اليوم", 17, INK, true);
+        summaryHead.addView(summaryTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView percentage = text(progress + "%", 21, BLUE, true);
+        summaryHead.addView(percentage);
+        summary.addView(summaryHead);
+        ProgressBar progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setProgress(progress);
+        progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(BLUE));
+        progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(228, 237, 250)));
+        summary.addView(progressBar, margin(0, 8, 0, 8));
+        summary.addView(text(done + " من " + total + " مهام مكتملة", 12, MUTED, false));
+
+        LinearLayout metrics = new LinearLayout(this);
+        metrics.setOrientation(LinearLayout.HORIZONTAL);
+        addMetric(metrics, "النقاط", xp + " XP", "✦");
+        addMetric(metrics, "المستوى", String.valueOf(xp / 500 + 1), "♛");
+        addMetric(metrics, "التركيز", focusMinutes + " د", "◷");
+        content.addView(metrics, margin(0, 0, 0, 7));
+
+        sectionTitle("اختصارات روتينك");
+        HorizontalScrollView shortcutsScroll = new HorizontalScrollView(this);
+        shortcutsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout shortcuts = new LinearLayout(this);
+        shortcuts.setOrientation(LinearLayout.HORIZONTAL);
+        addQuickAction(shortcuts, "الصلاة", "prayer", true);
+        addQuickAction(shortcuts, "التمرين", "صحة", false);
+        addQuickAction(shortcuts, "العمل", "عمل", false);
+        addQuickAction(shortcuts, "المذاكرة", "تعليم", false);
+        addQuickAction(shortcuts, "الفراغ", "راحة", false);
+        shortcutsScroll.addView(shortcuts);
+        content.addView(shortcutsScroll, margin(0, 0, 0, 7));
 
         sectionTitle("خطة اليوم");
         renderTaskRows(null);
@@ -394,9 +444,17 @@ public class MainActivity extends Activity {
 
         sectionTitle("جلسات التركيز");
         LinearLayout timerCard = cardContainer();
-        timerCard.addView(text("التركيز " + focusMinutesSetting + " د   •   الراحة " + breakMinutesSetting + " د   •   الجلسات " + sessionCount, 14, MUTED, false));
-        timerCard.addView(text(formatDuration(timerSeconds), 36, INK, true), margin(0, 10, 0, 10));
-        Button timerButton = button(timerRunning ? "إيقاف مؤقت" : "ابدأ الجلسة", GREEN);
+        timerCard.setBackground(gradientBackground(NAVY, Color.rgb(30, 70, 120), 18));
+        timerCard.addView(text("جلسة التركيز  •  " + (breakPhase ? "وقت الراحة" : "جاهز للبدء"),
+                14, Color.rgb(210, 226, 249), true));
+        TextView timer = text(formatDuration(timerSeconds), 48, Color.WHITE, true);
+        timer.setGravity(Gravity.CENTER);
+        timer.setTextDirection(View.TEXT_DIRECTION_LTR);
+        timerCard.addView(timer, margin(0, 7, 0, 10));
+        timerCard.addView(text("التركيز " + focusMinutesSetting + " د   •   الراحة " + breakMinutesSetting
+                + " د   •   " + completedSessions + " جلسة مكتملة", 12, Color.rgb(210, 226, 249), false),
+                margin(0, 0, 0, 9));
+        Button timerButton = button(timerRunning ? "إيقاف مؤقت" : "ابدأ الجلسة", BLUE);
         timerCard.addView(timerButton, fullWidth());
         timerButton.setOnClickListener(view -> toggleTimer());
         Button timerOptions = button("تعديل مدة الجلسة والراحة", Color.TRANSPARENT);
@@ -405,12 +463,44 @@ public class MainActivity extends Activity {
         timerOptions.setOnClickListener(view -> showTimerSettings());
 
         sectionTitle("مواقيت الصلاة");
-        card("المنطقة: " + regionName(), compactPrayerSummary());
+        LinearLayout prayerCard = cardContainer();
+        prayerCard.addView(text("مواقيت الصلاة  •  " + regionName(), 16, INK, true));
+        prayerCard.addView(text(compactPrayerSummary(), 13, MUTED, false), margin(0, 6, 0, 2));
         Button prayerButton = button("صفحة الصلاة والأذكار", BLUE);
-        content.addView(prayerButton, margin(0, 2, 0, 12));
+        prayerCard.addView(prayerButton, margin(0, 9, 0, 0));
         prayerButton.setOnClickListener(view -> {
             navigate("prayer");
             refreshPrayerTimes(false);
+        });
+    }
+
+    private void addMetric(LinearLayout row, String label, String value, String icon) {
+        LinearLayout metric = new LinearLayout(this);
+        metric.setOrientation(LinearLayout.VERTICAL);
+        metric.setGravity(Gravity.CENTER);
+        metric.setPadding(dp(9), dp(11), dp(9), dp(11));
+        metric.setBackground(roundedBackground(Color.WHITE, 15, BORDER));
+        metric.addView(text(icon, 19, BLUE, true));
+        metric.addView(text(value, 16, INK, true), margin(0, 4, 0, 0));
+        metric.addView(text(label, 11, MUTED, false), margin(0, 2, 0, 0));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.setMargins(dp(3), dp(3), dp(3), dp(8));
+        row.addView(metric, params);
+    }
+
+    private void addQuickAction(LinearLayout row, String label, String category, boolean prayer) {
+        Button action = button("✦  " + label, Color.WHITE);
+        action.setTextColor(BLUE);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(42));
+        params.setMargins(0, 0, dp(7), 0);
+        row.addView(action, params);
+        action.setOnClickListener(view -> {
+            if (prayer) {
+                navigate("prayer");
+                return;
+            }
+            taskFilter = category;
+            navigate("tasks");
         });
     }
 
@@ -439,11 +529,26 @@ public class MainActivity extends Activity {
         JSONObject timings = prayerTimes.optJSONObject("timings");
         for (int i = 0; i < PRAYER_KEYS.length; i++) {
             String value = timings == null ? "—" : formatTime(timings.optString(PRAYER_KEYS[i], ""));
-            Button pray = button(PRAYER_NAMES[i] + "      " + value + "       تمّت الصلاة +10 XP", Color.WHITE);
-            pray.setTextColor(INK);
-            content.addView(pray, margin(0, 3, 0, 4));
+            LinearLayout pray = new LinearLayout(this);
+            pray.setGravity(Gravity.CENTER_VERTICAL);
+            pray.setPadding(dp(14), dp(10), dp(14), dp(10));
+            pray.setBackground(roundedBackground(Color.WHITE, 14, BORDER));
+            TextView prayerIcon = text("☾", 19, BLUE, true);
+            prayerIcon.setGravity(Gravity.CENTER);
+            prayerIcon.setBackground(roundedBackground(Color.rgb(222, 235, 248), 12, Color.TRANSPARENT));
+            pray.addView(prayerIcon, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            LinearLayout prayerInfo = new LinearLayout(this);
+            prayerInfo.setOrientation(LinearLayout.VERTICAL);
+            prayerInfo.setPadding(dp(11), 0, 0, 0);
+            prayerInfo.addView(text(PRAYER_NAMES[i], 15, INK, true));
+            prayerInfo.addView(text(value, 12, MUTED, false), margin(0, 3, 0, 0));
+            pray.addView(prayerInfo, new LinearLayout.LayoutParams(0, -2, 1));
+            Button prayed = button("تمّت +10 XP", GREEN);
+            prayed.setTextSize(11);
+            pray.addView(prayed, new LinearLayout.LayoutParams(-2, dp(40)));
+            content.addView(pray, margin(0, 3, 0, 5));
             final int index = i;
-            pray.setOnClickListener(view -> markPrayer(index));
+            prayed.setOnClickListener(view -> markPrayer(index));
         }
         if (timings == null) {
             card("المواقيت غير متاحة", "جرّب التحديث عند الاتصال بالإنترنت. آخر مواقيت محفوظة تظهر هنا دون اتصال.");
@@ -718,15 +823,31 @@ public class MainActivity extends Activity {
             if (category != null && !category.equals(task.optString("category"))) continue;
             final String id = task.optString("id");
             boolean done = task.optBoolean("done");
-            Button row = button((done ? "✓  " : "○  ") + task.optString("title")
-                    + "    •    " + task.optString("category") + taskTime(task), Color.WHITE);
-            row.setTextColor(done ? GREEN : INK);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(9), dp(10), dp(9));
+            row.setBackground(roundedBackground(done ? Color.rgb(247, 250, 253) : Color.WHITE, 14, BORDER));
+            TextView icon = text(taskIcon(id), 18, BLUE, true);
+            icon.setGravity(Gravity.CENTER);
+            icon.setBackground(roundedBackground(Color.rgb(222, 235, 248), 11, Color.TRANSPARENT));
+            row.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setPadding(dp(10), 0, dp(5), 0);
+            info.addView(text(task.optString("title"), 14, done ? MUTED : INK, true));
+            String subtitle = task.optString("category") + taskTime(task);
+            info.addView(text(subtitle, 11, MUTED, false), margin(0, 3, 0, 0));
+            row.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView check = text(done ? "✓" : "○", 20, done ? GREEN : MUTED, true);
+            check.setGravity(Gravity.CENTER);
+            row.addView(check, new LinearLayout.LayoutParams(dp(32), dp(42)));
             content.addView(row, margin(0, 3, 0, 4));
             row.setOnClickListener(view -> toggleTask(id));
             if (!isDefaultTask(id)) {
-                TextView delete = text("حذف المهمة", 12, Color.rgb(166, 76, 69), false);
+                TextView delete = text("حذف المهمة", 11, Color.rgb(166, 76, 69), false);
                 delete.setGravity(Gravity.END);
-                content.addView(delete, margin(0, 0, 4, 8));
+                delete.setPadding(0, dp(2), dp(8), dp(3));
+                content.addView(delete, margin(0, 0, 4, 6));
                 delete.setOnClickListener(view -> deleteTask(id));
             }
         }
@@ -735,21 +856,61 @@ public class MainActivity extends Activity {
     private void addNavigation() {
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setGravity(Gravity.CENTER);
         nav.setBackgroundColor(Color.WHITE);
-        nav.setPadding(dp(7), dp(5), dp(7), dp(5));
-        for (int i = 0; i < PAGES.length; i++) {
-            final String page = PAGES[i];
-            Button tab = button(PAGE_LABELS[i], currentPage.equals(page) ? BLUE : Color.WHITE);
-            if (!currentPage.equals(page)) tab.setTextColor(MUTED);
-            tab.setTextSize(11);
-            tab.setPadding(dp(4), 0, dp(4), 0);
-            nav.addView(tab, new LinearLayout.LayoutParams(dp(66), dp(46)));
-            tab.setOnClickListener(view -> navigate(page));
+        nav.setPadding(dp(5), dp(5), dp(5), dp(5));
+        nav.setElevation(dp(8));
+        String[] pages = {"today", "prayer", "tasks", "challenges", "more"};
+        String[] labels = {"اليوم", "الصلاة", "مهامي", "التحدي", "المزيد"};
+        String[] icons = {"⌂", "☾", "✓", "♧", "•••"};
+        for (int i = 0; i < pages.length; i++) {
+            final String page = pages[i];
+            boolean active = currentPage.equals(page)
+                    || ("more".equals(page) && ("library".equals(currentPage)
+                    || "levels".equals(currentPage) || "settings".equals(currentPage)));
+            LinearLayout tab = new LinearLayout(this);
+            tab.setOrientation(LinearLayout.VERTICAL);
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(dp(3), dp(4), dp(3), dp(3));
+            tab.setBackground(roundedBackground(active ? Color.rgb(222, 235, 248) : Color.TRANSPARENT,
+                    12, Color.TRANSPARENT));
+            tab.addView(text(icons[i], 18, active ? BLUE : MUTED, true));
+            tab.addView(text(labels[i], 10, active ? BLUE : MUTED, active));
+            nav.addView(tab, new LinearLayout.LayoutParams(0, dp(52), 1));
+            tab.setOnClickListener(view -> {
+                if (!"more".equals(page)) {
+                    navigate(page);
+                    return;
+                }
+                PopupMenu menu = new PopupMenu(this, tab);
+                menu.getMenu().add("الأصوات").setOnMenuItemClickListener(item -> {
+                    navigate("library");
+                    return true;
+                });
+                menu.getMenu().add("المستوى والإحصائيات").setOnMenuItemClickListener(item -> {
+                    navigate("levels");
+                    return true;
+                });
+                menu.getMenu().add("الخيارات").setOnMenuItemClickListener(item -> {
+                    navigate("settings");
+                    return true;
+                });
+                menu.show();
+            });
         }
-        HorizontalScrollView navScroll = new HorizontalScrollView(this);
-        navScroll.setHorizontalScrollBarEnabled(false);
-        navScroll.addView(nav);
-        root.addView(navScroll, new LinearLayout.LayoutParams(-1, dp(58)));
+        root.addView(nav, new LinearLayout.LayoutParams(-1, dp(64)));
+    }
+
+    private String taskIcon(String id) {
+        switch (id) {
+            case "prayer": return "☾";
+            case "work": return "▣";
+            case "study": return "✎";
+            case "exercise": return "⚡";
+            case "focus": return "◷";
+            case "free": return "☼";
+            default: return "✦";
+        }
     }
 
     private void navigate(String page) {
@@ -1655,7 +1816,7 @@ public class MainActivity extends Activity {
                 ? Color.WHITE : INK);
         if (background == BLUE) {
             button.setBackground(gradientBackground(
-                    Color.rgb(35, 105, 235), Color.rgb(75, 141, 255), 13));
+                    BLUE, Color.rgb(66, 160, 222), 13));
         } else if (background == GREEN) {
             button.setBackground(gradientBackground(
                     Color.rgb(28, 126, 91), Color.rgb(61, 164, 120), 13));
