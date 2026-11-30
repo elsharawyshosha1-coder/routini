@@ -14,7 +14,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-final class SecureCookieStore {
+final class SecureCookieStore implements RoutineApi.CookieAccess {
     private static final String STORE = "routini_secure_session";
     private static final String KEY_ALIAS = "routini_session_key";
     private static final int IV_SIZE = 12;
@@ -25,7 +25,8 @@ final class SecureCookieStore {
         preferences = context.getSharedPreferences(STORE, Context.MODE_PRIVATE);
     }
 
-    String get() throws Exception {
+    @Override
+    public String get() throws Exception {
         String encoded = preferences.getString("cookie", null);
         if (encoded == null) return null;
         byte[] packed = Base64.decode(encoded, Base64.NO_WRAP);
@@ -39,7 +40,8 @@ final class SecureCookieStore {
         return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
     }
 
-    void set(String cookie) throws Exception {
+    @Override
+    public void set(String cookie) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
         byte[] iv = cipher.getIV();
@@ -50,7 +52,8 @@ final class SecureCookieStore {
         preferences.edit().putString("cookie", Base64.encodeToString(packed, Base64.NO_WRAP)).apply();
     }
 
-    void clear() {
+    @Override
+    public void clear() {
         preferences.edit().remove("cookie").apply();
     }
 
